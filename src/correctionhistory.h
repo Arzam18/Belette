@@ -163,6 +163,21 @@ private:
         return majorCorrHist[Me * size + (pos.majorHash() & mask)];
     }
 
+    // Keep correction-history accesses atomic without depending on
+    // std::atomic_ref, which is not provided by the Android NDK r27 libc++.
+    // GCC and Clang atomic builtins preserve the original relaxed ordering.
+#if defined(__clang__) || defined(__GNUC__)
+    static_assert(__atomic_always_lock_free(sizeof(MoveScore), nullptr),
+                  "MoveScore correction-history accesses must be lock-free");
+
+    static inline MoveScore load(const MoveScore &entry) {
+        return __atomic_load_n(&entry, __ATOMIC_RELAXED);
+    }
+
+    static inline void store(MoveScore &entry, MoveScore value) {
+        __atomic_store_n(&entry, value, __ATOMIC_RELAXED);
+    }
+#else
     static_assert(std::atomic_ref<MoveScore>::required_alignment == alignof(MoveScore));
 
     static inline MoveScore load(const MoveScore &entry) {
@@ -172,6 +187,7 @@ private:
     static inline void store(MoveScore &entry, MoveScore value) {
         std::atomic_ref(entry).store(value, std::memory_order_relaxed);
     }
+#endif
 
     inline void updateCorrEntry(MoveScore &entry, MoveScore diff, MoveScore weight) {
         MoveScore value = (load(entry) * (256 - weight) + diff * weight) / 256;

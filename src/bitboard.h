@@ -1,9 +1,17 @@
 #ifndef BITBOARD_H_INCLUDED
 #define BITBOARD_H_INCLUDED
 
-#include <immintrin.h>
 #include <cassert>
 #include "chess.h"
+
+#if defined(__x86_64__) && defined(__BMI2__) && !defined(BELETTE_FORCE_SOFTWARE_PEXT)
+    #include <immintrin.h>
+    #define BELETTE_HAS_BMI2_PEXT 1
+#endif
+
+#if defined(__aarch64__)
+    #include <arm_neon.h>
+#endif
 
 namespace Belette {
 
@@ -15,12 +23,36 @@ void init();
 
 } // namespace Bitboard
 
+// BMI2 provides a native parallel-bit-extract instruction on x86-64.
+// AArch64 has no equivalent instruction, so it uses the portable software
+// implementation below. The same implementation is also used for generic
+// targets and can be forced on x86 for backend-parity testing.
 inline uint64_t pext(uint64_t b, uint64_t m) {
+#if defined(BELETTE_HAS_BMI2_PEXT)
     return _pext_u64(b, m);
+#else
+    uint64_t result = 0;
+    unsigned outputBit = 0;
+
+    while (m) {
+        const uint64_t lowestBit = m & (~m + 1ULL);
+        result |= uint64_t((b & lowestBit) != 0) << outputBit;
+        m &= m - 1;
+        ++outputBit;
+    }
+
+    return result;
+#endif
 }
 
 inline int popcount(Bitboard b) {
+#if defined(__aarch64__)
+    // AArch64 mandates Advanced SIMD. CNT counts bits in each byte and ADDV
+    // horizontally sums those byte counts, accelerating this hot bitboard op.
+    return int(vaddv_u8(vcnt_u8(vcreate_u8(b))));
+#else
     return __builtin_popcountll(b);
+#endif
 }
 
 inline Square bitscan(Bitboard b) {

@@ -129,6 +129,23 @@ jobs:
           CPP
           "$CXX" -std=c++20 -march=armv8-a -fsyntax-only /tmp/belette-android-neon-probe.cpp
 
+          # NDK r27 libc++ does not implement std::atomic_ref. Verify that
+          # the lock-free 32-bit Clang/GCC atomic built-ins used by
+          # correctionhistory.h are available for the Android AArch64 target.
+          cat > /tmp/belette-android-atomic-probe.cpp <<'CPP'
+          #include <cstdint>
+          static_assert(__atomic_always_lock_free(sizeof(int32_t), nullptr),
+                        "32-bit correction-history atomics must be lock-free");
+          int32_t atomic_load_relaxed(const int32_t& value) {
+              return __atomic_load_n(&value, __ATOMIC_RELAXED);
+          }
+          void atomic_store_relaxed(int32_t& value, int32_t next) {
+              __atomic_store_n(&value, next, __ATOMIC_RELAXED);
+          }
+          CPP
+          "$CXX" -std=c++20 -march=armv8-a -Wall -Wextra -Werror \
+            -fsyntax-only /tmp/belette-android-atomic-probe.cpp
+
           echo "cxx=$CXX" >> "$GITHUB_OUTPUT"
           echo "readelf=$READELF" >> "$GITHUB_OUTPUT"
           echo "objdump=$OBJDUMP" >> "$GITHUB_OUTPUT"

@@ -24,7 +24,7 @@ make ARCH=android-arm64 \
     CXX=/path/to/aarch64-linux-android24-clang++
 make pgo                     # profile-guided build (native builds)
 ```
-Executable will be in `./build/belette-release[.exe]` (`./build/belette-pgo[.exe]` for the PGO build). The Android target is a Bionic PIE executable for Android API 24 or later; it uses the system C library and statically links the C++ runtime.
+Executable will be in `./build/belette-release[.exe]` (`./build/belette-pgo[.exe]` for the PGO build). The Android target is a Bionic PIE executable for Android API 24 or later; it uses the system C library and statically links the C++ runtime. Shared correction-history accesses use GCC/Clang relaxed atomic built-ins so the Android NDK r27 libc++ does not need to provide `std::atomic_ref`.
 
 ## UCI Options
 

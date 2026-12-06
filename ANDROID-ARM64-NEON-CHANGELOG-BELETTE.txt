@@ -24,3 +24,11 @@ Changes
 No search, move-ordering, evaluation, chess rules, or engine tuning logic was
 changed. Belette has a classical tapered PeSTO evaluator, not NNUE; therefore
 this port does not add a DotProd inference backend or a DotProd artifact.
+
+8. Replaced the GCC/Clang correction-history `std::atomic_ref` load/store
+   calls with `__atomic_load_n` and `__atomic_store_n`, both using relaxed
+   ordering. Android NDK r27 libc++ does not provide `std::atomic_ref`; the
+   previous build failure was a standard-library feature gap, not a missing
+   C++20 language flag. A lock-free compile-time check is retained for
+   `MoveScore` accesses. Non-GCC/Clang compilers retain the original
+   `std::atomic_ref` implementation.

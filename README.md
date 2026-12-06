@@ -3,7 +3,7 @@
 # Belette
 Another UCI-compatible chess engine written in C++. 
 
-Requires an x86-64 CPU with AVX2 and BMI2 instructions.
+The x86-64 builds use AVX2 and BMI2. An AArch64 backend is also available: it uses mandatory AArch64 Advanced SIMD (NEON) for bitboard population counts and a portable software implementation of PEXT for sliding-piece attack-table indexing (ARM has no PEXT instruction).
 
 See [Release page](https://github.com/vincentbab/Belette/releases) for precompiled binaries
 
@@ -16,12 +16,15 @@ The Bot will only accept one challenge at a time.
 Tested on Windows and Linux with GCC >= 12 and CLang >= 19
 
 ```sh
-make                # native
-make ARCH=avx2      # x86-64-v3
-make ARCH=avx512    # x86-64-v4
-make pgo            # profile-guided build
+make                         # native
+make ARCH=avx2               # x86-64-v3 (AVX2/BMI2)
+make ARCH=avx512             # x86-64-v4
+make ARCH=arm64              # AArch64 with NEON
+make ARCH=android-arm64 \
+    CXX=/path/to/aarch64-linux-android24-clang++
+make pgo                     # profile-guided build (native builds)
 ```
-Executable will be in `./build/belette-release[.exe]` (`./build/belette-pgo[.exe]` for the PGO build)
+Executable will be in `./build/belette-release[.exe]` (`./build/belette-pgo[.exe]` for the PGO build). The Android target is a Bionic PIE executable for Android API 24 or later; it uses the system C library and statically links the C++ runtime.
 
 ## UCI Options
 

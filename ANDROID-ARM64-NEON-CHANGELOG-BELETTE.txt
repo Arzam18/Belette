@@ -1,0 +1,26 @@
+Belette Android ARM64 NEON port
+
+Source: Belette-main.zip (upstream snapshot 04f7fc596537c02da80af6f41d2faa33c5608312)
+Workflow: .github/workflows/android.yml
+
+Changes
+1. Removed the unconditional x86-only <immintrin.h> dependency.
+2. Kept native _pext_u64 when compiling x86-64 with BMI2, unless the software
+   fallback is explicitly forced for parity tests.
+3. Added a portable software PEXT implementation for AArch64 and other
+   targets without BMI2. This preserves the existing PEXT-indexed rook and
+   bishop attack-table layout and lookup semantics.
+4. Added an AArch64 NEON population-count path using CNT plus ADDV. AArch64
+   mandates Advanced SIMD, so the baseline Android ARM64 target can use it
+   without ARMv8.2 DotProd.
+5. Added Makefile targets ARCH=arm64 and ARCH=android-arm64. The Android target
+   uses Android NDK r27c/API 24, Bionic, PIE, 16 KiB ELF segment alignment,
+   and a statically linked C++ runtime while retaining dynamic Bionic linkage.
+6. Added a GitHub Actions workflow with native ARM64 perft/NEON checks, an x86
+   BMI2-versus-software-PEXT perft parity check, and Android ELF/linkage/NEON
+   instruction checks.
+7. Updated the README to document the ARM64 backend and build command.
+
+No search, move-ordering, evaluation, chess rules, or engine tuning logic was
+changed. Belette has a classical tapered PeSTO evaluator, not NNUE; therefore
+this port does not add a DotProd inference backend or a DotProd artifact.

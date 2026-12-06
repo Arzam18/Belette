@@ -1,0 +1,204 @@
+name: Belette Android ARM64 NEON
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-native-arm64:
+    name: Run AArch64 NEON and software-PEXT perft checks
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Build native AArch64 backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          make ARCH=arm64 CXX=g++ RELEASE_OPT_FLAGS=-O2 LTO_FLAGS= STATIC_LINK_FLAGS= release
+          test -s build/belette-release
+
+      - name: Verify AArch64 NEON instructions and move-generation correctness
+        shell: bash
+        run: |
+          set -euo pipefail
+          objdump -d build/belette-release > /tmp/belette-arm64-disassembly.txt
+          grep -Eq '\bcnt[[:space:]]+v[0-9]+\.' /tmp/belette-arm64-disassembly.txt
+
+          printf 'position startpos\ngo perft 5\nquit\n' | build/belette-release > /tmp/belette-startpos.txt
+          grep -Fq 'Nodes: 4865609' /tmp/belette-startpos.txt
+
+          printf 'position kiwipete\ngo perft 4\nquit\n' | build/belette-release > /tmp/belette-kiwipete.txt
+          grep -Fq 'Nodes: 4085603' /tmp/belette-kiwipete.txt
+
+          printf '%s\n' 'AArch64 native backend passed NEON instruction and perft checks.'
+
+  build-android-arm64:
+    name: Build and verify Belette Android ARM64 NEON
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android NDK r27c
+        run: sdkmanager --install "ndk;27.2.12479018"
+
+      - name: Build host references and verify software PEXT parity
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build
+
+          make ARCH=avx2 CXX=g++ RELEASE_OPT_FLAGS=-O0 LTO_FLAGS= STATIC_LINK_FLAGS= EXE=build/belette-host-bmi2 release
+          make ARCH=avx2 SOFTWARE_PEXT=1 CXX=g++ RELEASE_OPT_FLAGS=-O0 LTO_FLAGS= STATIC_LINK_FLAGS= EXE=build/belette-host-softpext release
+
+          verify_perft() {
+            local engine="$1"
+            local label="$2"
+            local commands="$3"
+            local expected="$4"
+            local output="/tmp/${label}.txt"
+            printf '%b' "$commands" | "$engine" > "$output"
+            if ! grep -Fq "Nodes: ${expected}" "$output"; then
+              cat "$output"
+              echo "${label}: expected ${expected} nodes" >&2
+              return 1
+            fi
+          }
+
+          for engine in build/belette-host-bmi2 build/belette-host-softpext; do
+            verify_perft "$engine" "$(basename "$engine")-startpos" \
+              'position startpos\ngo perft 5\nquit\n' 4865609
+            verify_perft "$engine" "$(basename "$engine")-kiwipete" \
+              'position kiwipete\ngo perft 4\nquit\n' 4085603
+          done
+
+          # Also compare the exact perft output from the native BMI2 and
+          # portable software-PEXT builds for both test positions.
+          for case_name in startpos kiwipete; do
+            if ! diff -u \
+              <(grep -E 'Nodes:|NPS:|Time:' "/tmp/belette-host-bmi2-${case_name}.txt" | grep 'Nodes:') \
+              <(grep -E 'Nodes:|NPS:|Time:' "/tmp/belette-host-softpext-${case_name}.txt" | grep 'Nodes:'); then
+              echo "BMI2 and software PEXT perft results differ for ${case_name}" >&2
+              exit 1
+            fi
+          done
+
+      - name: Configure Android NDK compiler
+        id: ndk
+        shell: bash
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/27.2.12479018"
+          TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          CXX="$TOOLCHAIN/aarch64-linux-android24-clang++"
+          READELF="$TOOLCHAIN/llvm-readelf"
+          OBJDUMP="$TOOLCHAIN/llvm-objdump"
+          test -x "$CXX"
+          test -x "$READELF"
+          test -x "$OBJDUMP"
+
+          cat > /tmp/belette-android-neon-probe.cpp <<'CPP'
+          #if !defined(__ANDROID__)
+          #error Android target macro missing
+          #endif
+          #if !defined(__aarch64__)
+          #error AArch64 target macro missing
+          #endif
+          #if !defined(__ARM_NEON)
+          #error AArch64 NEON macro missing
+          #endif
+          #if !defined(__ANDROID_API__) || __ANDROID_API__ != 24
+          #error Expected Android API 24
+          #endif
+          #include <arm_neon.h>
+          int main() {
+              const uint8x8_t bits = vcnt_u8(vcreate_u8(0xF0F00F0F12345678ULL));
+              return static_cast<int>(vaddv_u8(bits));
+          }
+          CPP
+          "$CXX" -std=c++20 -march=armv8-a -fsyntax-only /tmp/belette-android-neon-probe.cpp
+
+          echo "cxx=$CXX" >> "$GITHUB_OUTPUT"
+          echo "readelf=$READELF" >> "$GITHUB_OUTPUT"
+          echo "objdump=$OBJDUMP" >> "$GITHUB_OUTPUT"
+
+      - name: Build Android Bionic ARM64 NEON engine
+        shell: bash
+        env:
+          CXX: ${{ steps.ndk.outputs.cxx }}
+        run: |
+          set -euo pipefail
+          make ARCH=android-arm64 CXX="$CXX" release
+          test -s build/belette-release
+          sha256sum build/belette-release | tee build/belette-release.sha256
+
+      - name: Verify Android ELF, Bionic linkage, and NEON code
+        shell: bash
+        env:
+          READELF: ${{ steps.ndk.outputs.readelf }}
+          OBJDUMP: ${{ steps.ndk.outputs.objdump }}
+        run: |
+          set -euo pipefail
+          BIN=build/belette-release
+
+          file "$BIN"
+          "$READELF" -hW "$BIN" | tee /tmp/belette-elf-header.txt
+          grep -Eq 'Class:[[:space:]]+ELF64' /tmp/belette-elf-header.txt
+          grep -Eq 'Machine:[[:space:]]+AArch64' /tmp/belette-elf-header.txt
+          grep -Eq 'Type:[[:space:]]+DYN' /tmp/belette-elf-header.txt
+
+          "$READELF" -lW "$BIN" | tee /tmp/belette-program-headers.txt
+          grep -Fq '/system/bin/linker64' /tmp/belette-program-headers.txt
+          python3 - "$READELF" "$BIN" <<'PY'
+          import re
+          import subprocess
+          import sys
+          readelf, binary = sys.argv[1:]
+          text = subprocess.check_output([readelf, "-lW", binary], text=True)
+          loads = [line for line in text.splitlines() if re.match(r"\s*LOAD\s", line)]
+          if not loads:
+              raise SystemExit("No PT_LOAD segments found")
+          alignments = [int(line.split()[-1], 0) for line in loads]
+          if any(value < 0x4000 for value in alignments):
+              raise SystemExit(f"PT_LOAD alignment below 16 KiB: {alignments}")
+          print("Verified 16 KiB PT_LOAD alignment:", ", ".join(hex(v) for v in alignments))
+          PY
+
+          "$READELF" -dW "$BIN" | tee /tmp/belette-dynamic.txt
+          grep -Fq 'libc.so' /tmp/belette-dynamic.txt
+          if grep -Eiq 'libc\.so\.6|libstdc\+\+\.so|libc\+\+_shared|ld-linux|musl' /tmp/belette-dynamic.txt; then
+            echo "Unexpected glibc, musl, or shared C++ runtime dependency" >&2
+            exit 1
+          fi
+
+          "$OBJDUMP" -d "$BIN" > /tmp/belette-disassembly.txt
+          if ! grep -Eq '\bcnt\s+v[0-9]+\.' /tmp/belette-disassembly.txt; then
+            echo "Expected AArch64 NEON CNT population-count instruction was not found" >&2
+            exit 1
+          fi
+          if grep -Eiq '\bpext\b' /tmp/belette-disassembly.txt; then
+            echo "Unexpected x86 PEXT mnemonic in AArch64 binary" >&2
+            exit 1
+          fi
+          echo "Verified NEON population-count instructions and portable software PEXT backend."
+
+      - name: Upload Android engine-only artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Belette-Android-ARM64-NEON-Bionic
+          path: |
+            build/belette-release
+            build/belette-release.sha256
+          if-no-files-found: error
+          retention-days: 30
